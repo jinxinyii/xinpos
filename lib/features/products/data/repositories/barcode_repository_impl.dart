@@ -7,7 +7,6 @@ import '../../domain/repositories/barcode_repository.dart';
 
 class BarcodeRepositoryImpl implements BarcodeRepository {
   final AppDatabase database;
-
   final String businessId;
 
   BarcodeRepositoryImpl(this.database, this.businessId);
@@ -22,11 +21,12 @@ class BarcodeRepositoryImpl implements BarcodeRepository {
 
     if (product == null) return [];
 
-    final query = database.select(database.productBarcodes)
-      ..where((barcode) => barcode.productId.equals(productId))
-      ..orderBy([(barcode) => OrderingTerm.asc(barcode.createdAt)]);
-
-    final rows = await query.get();
+    final rows =
+        await (database.select(database.productBarcodes)
+              ..where((barcode) => barcode.productId.equals(productId))
+              ..where((barcode) => barcode.businessId.equals(businessId))
+              ..orderBy([(barcode) => OrderingTerm.asc(barcode.createdAt)]))
+            .get();
 
     return rows
         .map(
@@ -43,12 +43,12 @@ class BarcodeRepositoryImpl implements BarcodeRepository {
   @override
   Future<domain.Product?> getProductByBarcode(String barcode) async {
     final normalizedBarcode = barcode.trim();
-
     if (normalizedBarcode.isEmpty) return null;
 
     final barcodeRow =
         await (database.select(database.productBarcodes)
-              ..where((table) => table.barcode.equals(normalizedBarcode)))
+              ..where((table) => table.barcode.equals(normalizedBarcode))
+              ..where((table) => table.businessId.equals(businessId)))
             .getSingleOrNull();
 
     if (barcodeRow == null) return null;
@@ -92,37 +92,31 @@ class BarcodeRepositoryImpl implements BarcodeRepository {
         throw StateError('Active product could not be found.');
       }
 
-      await database
-          .into(database.productBarcodes)
-          .insert(
-            ProductBarcodesCompanion.insert(
-              id: barcode.id,
-              productId: barcode.productId,
-              barcode: barcode.barcode,
-              createdAt: barcode.createdAt,
-            ),
-          );
+      await database.into(database.productBarcodes).insert(
+        ProductBarcodesCompanion.insert(
+          businessId: Value(businessId),
+          id: barcode.id,
+          productId: barcode.productId,
+          barcode: barcode.barcode.trim(),
+          createdAt: barcode.createdAt,
+        ),
+      );
     });
   }
 
   @override
   Future<void> deleteBarcode(String barcodeId) async {
-    final barcode = await (database.select(
-      database.productBarcodes,
-    )..where((table) => table.id.equals(barcodeId))).getSingleOrNull();
-
-    if (barcode == null) return;
-
-    final product =
-        await (database.select(database.products)
-              ..where((table) => table.id.equals(barcode.productId))
+    final barcode =
+        await (database.select(database.productBarcodes)
+              ..where((table) => table.id.equals(barcodeId))
               ..where((table) => table.businessId.equals(businessId)))
             .getSingleOrNull();
 
-    if (product == null) return;
+    if (barcode == null) return;
 
-    await (database.delete(
-      database.productBarcodes,
-    )..where((table) => table.id.equals(barcodeId))).go();
+    await (database.delete(database.productBarcodes)
+          ..where((table) => table.id.equals(barcodeId))
+          ..where((table) => table.businessId.equals(businessId)))
+        .go();
   }
 }

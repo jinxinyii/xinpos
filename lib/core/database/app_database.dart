@@ -39,11 +39,10 @@ part 'app_database.g.dart';
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'xinpos_db'));
 
-  /// Creates an in-memory or otherwise supplied database for automated tests.
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -176,9 +175,6 @@ class AppDatabase extends _$AppDatabase {
         );
       }
       if (from < 8) {
-        // Rebuild the table so a SKU is unique only within its business.
-        // Product IDs remain unchanged, keeping all existing child references
-        // (sale items, inventory movements, and barcodes) valid.
         await customStatement('PRAGMA defer_foreign_keys = ON');
         await customStatement(
           'CREATE TABLE products_new ('
@@ -211,6 +207,32 @@ class AppDatabase extends _$AppDatabase {
         );
         await customStatement('DROP TABLE products');
         await customStatement('ALTER TABLE products_new RENAME TO products');
+      }
+      if (from < 9) {
+        await customStatement('PRAGMA defer_foreign_keys = ON');
+        await customStatement(
+          'CREATE TABLE product_barcodes_new ('
+          'business_id TEXT NOT NULL DEFAULT \'default\', '
+          'id TEXT NOT NULL PRIMARY KEY, '
+          'product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE, '
+          'barcode TEXT NOT NULL, '
+          'created_at INTEGER NOT NULL, '
+          'UNIQUE(business_id, barcode)'
+          ')',
+        );
+        await customStatement(
+          'INSERT INTO product_barcodes_new '
+          '(business_id, id, product_id, barcode, created_at) '
+          'SELECT products.business_id, product_barcodes.id, '
+          'product_barcodes.product_id, product_barcodes.barcode, '
+          'product_barcodes.created_at '
+          'FROM product_barcodes '
+          'INNER JOIN products ON products.id = product_barcodes.product_id',
+        );
+        await customStatement('DROP TABLE product_barcodes');
+        await customStatement(
+          'ALTER TABLE product_barcodes_new RENAME TO product_barcodes',
+        );
       }
     },
     beforeOpen: (details) async {

@@ -42,7 +42,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -232,6 +232,55 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('DROP TABLE product_barcodes');
         await customStatement(
           'ALTER TABLE product_barcodes_new RENAME TO product_barcodes',
+        );
+      }
+      if (from < 10) {
+        await customStatement('PRAGMA defer_foreign_keys = ON');
+
+        final barcodeColumns = await customSelect(
+          'PRAGMA table_info(product_barcodes)',
+        ).get();
+        final hasBusinessId = barcodeColumns.any(
+          (column) => column.read<String>('name') == 'business_id',
+        );
+
+        await customStatement('DROP TABLE IF EXISTS product_barcodes_repair');
+        await customStatement(
+          'CREATE TABLE product_barcodes_repair ('
+          'business_id TEXT NOT NULL DEFAULT \'default\', '
+          'id TEXT NOT NULL PRIMARY KEY, '
+          'product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE, '
+          'barcode TEXT NOT NULL, '
+          'created_at INTEGER NOT NULL, '
+          'UNIQUE(business_id, barcode)'
+          ')',
+        );
+
+        if (hasBusinessId) {
+          await customStatement(
+            'INSERT INTO product_barcodes_repair '
+            '(business_id, id, product_id, barcode, created_at) '
+            'SELECT COALESCE(products.business_id, product_barcodes.business_id, \'default\'), '
+            'product_barcodes.id, product_barcodes.product_id, '
+            'product_barcodes.barcode, product_barcodes.created_at '
+            'FROM product_barcodes '
+            'LEFT JOIN products ON products.id = product_barcodes.product_id',
+          );
+        } else {
+          await customStatement(
+            'INSERT INTO product_barcodes_repair '
+            '(business_id, id, product_id, barcode, created_at) '
+            'SELECT COALESCE(products.business_id, \'default\'), '
+            'product_barcodes.id, product_barcodes.product_id, '
+            'product_barcodes.barcode, product_barcodes.created_at '
+            'FROM product_barcodes '
+            'LEFT JOIN products ON products.id = product_barcodes.product_id',
+          );
+        }
+
+        await customStatement('DROP TABLE product_barcodes');
+        await customStatement(
+          'ALTER TABLE product_barcodes_repair RENAME TO product_barcodes',
         );
       }
     },

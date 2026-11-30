@@ -64,7 +64,9 @@ class SyncSettingsService {
   }
 
   Future<Map<String, String>> businessMappings() async {
-    final value = await SharedPreferencesAsync().getString(_businessMappingsKey);
+    final value = await SharedPreferencesAsync().getString(
+      _businessMappingsKey,
+    );
     if (value == null) return {};
 
     try {

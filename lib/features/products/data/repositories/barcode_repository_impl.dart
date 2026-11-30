@@ -80,6 +80,11 @@ class BarcodeRepositoryImpl implements BarcodeRepository {
 
   @override
   Future<void> addBarcode(domain.ProductBarcode barcode) async {
+    final normalizedBarcode = barcode.barcode.trim();
+    if (normalizedBarcode.isEmpty) {
+      throw StateError('Barcode cannot be empty.');
+    }
+
     await database.transaction(() async {
       final product =
           await (database.select(database.products)
@@ -92,15 +97,17 @@ class BarcodeRepositoryImpl implements BarcodeRepository {
         throw StateError('Active product could not be found.');
       }
 
-      await database.into(database.productBarcodes).insert(
-        ProductBarcodesCompanion.insert(
-          businessId: Value(businessId),
-          id: barcode.id,
-          productId: barcode.productId,
-          barcode: barcode.barcode.trim(),
-          createdAt: barcode.createdAt,
-        ),
-      );
+      await database
+          .into(database.productBarcodes)
+          .insert(
+            ProductBarcodesCompanion.insert(
+              businessId: Value(businessId),
+              id: barcode.id,
+              productId: barcode.productId,
+              barcode: normalizedBarcode,
+              createdAt: barcode.createdAt,
+            ),
+          );
     });
   }
 

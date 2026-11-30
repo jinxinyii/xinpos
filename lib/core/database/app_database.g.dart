@@ -1138,6 +1138,10 @@ class $ProductsTable extends Products with TableInfo<$ProductsTable, Product> {
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {businessId, sku},
+  ];
+  @override
   Product map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return Product(
@@ -1634,6 +1638,18 @@ class $ProductBarcodesTable extends ProductBarcodes
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $ProductBarcodesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _businessIdMeta = const VerificationMeta(
+    'businessId',
+  );
+  @override
+  late final GeneratedColumn<String> businessId = GeneratedColumn<String>(
+    'business_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('default'),
+  );
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
@@ -1667,7 +1683,6 @@ class $ProductBarcodesTable extends ProductBarcodes
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
   );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
@@ -1681,7 +1696,13 @@ class $ProductBarcodesTable extends ProductBarcodes
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [id, productId, barcode, createdAt];
+  List<GeneratedColumn> get $columns => [
+    businessId,
+    id,
+    productId,
+    barcode,
+    createdAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1694,6 +1715,12 @@ class $ProductBarcodesTable extends ProductBarcodes
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
+    if (data.containsKey('business_id')) {
+      context.handle(
+        _businessIdMeta,
+        businessId.isAcceptableOrUnknown(data['business_id']!, _businessIdMeta),
+      );
+    }
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
@@ -1729,9 +1756,17 @@ class $ProductBarcodesTable extends ProductBarcodes
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {businessId, barcode},
+  ];
+  @override
   ProductBarcode map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return ProductBarcode(
+      businessId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}business_id'],
+      )!,
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
@@ -1758,11 +1793,13 @@ class $ProductBarcodesTable extends ProductBarcodes
 }
 
 class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
+  final String businessId;
   final String id;
   final String productId;
   final String barcode;
   final int createdAt;
   const ProductBarcode({
+    required this.businessId,
     required this.id,
     required this.productId,
     required this.barcode,
@@ -1771,6 +1808,7 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    map['business_id'] = Variable<String>(businessId);
     map['id'] = Variable<String>(id);
     map['product_id'] = Variable<String>(productId);
     map['barcode'] = Variable<String>(barcode);
@@ -1780,6 +1818,7 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
 
   ProductBarcodesCompanion toCompanion(bool nullToAbsent) {
     return ProductBarcodesCompanion(
+      businessId: Value(businessId),
       id: Value(id),
       productId: Value(productId),
       barcode: Value(barcode),
@@ -1793,6 +1832,7 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return ProductBarcode(
+      businessId: serializer.fromJson<String>(json['businessId']),
       id: serializer.fromJson<String>(json['id']),
       productId: serializer.fromJson<String>(json['productId']),
       barcode: serializer.fromJson<String>(json['barcode']),
@@ -1803,6 +1843,7 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
+      'businessId': serializer.toJson<String>(businessId),
       'id': serializer.toJson<String>(id),
       'productId': serializer.toJson<String>(productId),
       'barcode': serializer.toJson<String>(barcode),
@@ -1811,11 +1852,13 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   }
 
   ProductBarcode copyWith({
+    String? businessId,
     String? id,
     String? productId,
     String? barcode,
     int? createdAt,
   }) => ProductBarcode(
+    businessId: businessId ?? this.businessId,
     id: id ?? this.id,
     productId: productId ?? this.productId,
     barcode: barcode ?? this.barcode,
@@ -1823,6 +1866,9 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   );
   ProductBarcode copyWithCompanion(ProductBarcodesCompanion data) {
     return ProductBarcode(
+      businessId: data.businessId.present
+          ? data.businessId.value
+          : this.businessId,
       id: data.id.present ? data.id.value : this.id,
       productId: data.productId.present ? data.productId.value : this.productId,
       barcode: data.barcode.present ? data.barcode.value : this.barcode,
@@ -1833,6 +1879,7 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   @override
   String toString() {
     return (StringBuffer('ProductBarcode(')
+          ..write('businessId: $businessId, ')
           ..write('id: $id, ')
           ..write('productId: $productId, ')
           ..write('barcode: $barcode, ')
@@ -1842,11 +1889,13 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
   }
 
   @override
-  int get hashCode => Object.hash(id, productId, barcode, createdAt);
+  int get hashCode =>
+      Object.hash(businessId, id, productId, barcode, createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is ProductBarcode &&
+          other.businessId == this.businessId &&
           other.id == this.id &&
           other.productId == this.productId &&
           other.barcode == this.barcode &&
@@ -1854,12 +1903,14 @@ class ProductBarcode extends DataClass implements Insertable<ProductBarcode> {
 }
 
 class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
+  final Value<String> businessId;
   final Value<String> id;
   final Value<String> productId;
   final Value<String> barcode;
   final Value<int> createdAt;
   final Value<int> rowid;
   const ProductBarcodesCompanion({
+    this.businessId = const Value.absent(),
     this.id = const Value.absent(),
     this.productId = const Value.absent(),
     this.barcode = const Value.absent(),
@@ -1867,6 +1918,7 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
     this.rowid = const Value.absent(),
   });
   ProductBarcodesCompanion.insert({
+    this.businessId = const Value.absent(),
     required String id,
     required String productId,
     required String barcode,
@@ -1877,6 +1929,7 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
        barcode = Value(barcode),
        createdAt = Value(createdAt);
   static Insertable<ProductBarcode> custom({
+    Expression<String>? businessId,
     Expression<String>? id,
     Expression<String>? productId,
     Expression<String>? barcode,
@@ -1884,6 +1937,7 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
+      if (businessId != null) 'business_id': businessId,
       if (id != null) 'id': id,
       if (productId != null) 'product_id': productId,
       if (barcode != null) 'barcode': barcode,
@@ -1893,6 +1947,7 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
   }
 
   ProductBarcodesCompanion copyWith({
+    Value<String>? businessId,
     Value<String>? id,
     Value<String>? productId,
     Value<String>? barcode,
@@ -1900,6 +1955,7 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
     Value<int>? rowid,
   }) {
     return ProductBarcodesCompanion(
+      businessId: businessId ?? this.businessId,
       id: id ?? this.id,
       productId: productId ?? this.productId,
       barcode: barcode ?? this.barcode,
@@ -1911,6 +1967,9 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    if (businessId.present) {
+      map['business_id'] = Variable<String>(businessId.value);
+    }
     if (id.present) {
       map['id'] = Variable<String>(id.value);
     }
@@ -1932,6 +1991,7 @@ class ProductBarcodesCompanion extends UpdateCompanion<ProductBarcode> {
   @override
   String toString() {
     return (StringBuffer('ProductBarcodesCompanion(')
+          ..write('businessId: $businessId, ')
           ..write('id: $id, ')
           ..write('productId: $productId, ')
           ..write('barcode: $barcode, ')
@@ -8674,6 +8734,7 @@ typedef $$ProductsTableProcessedTableManager =
     >;
 typedef $$ProductBarcodesTableCreateCompanionBuilder =
     ProductBarcodesCompanion Function({
+      Value<String> businessId,
       required String id,
       required String productId,
       required String barcode,
@@ -8682,6 +8743,7 @@ typedef $$ProductBarcodesTableCreateCompanionBuilder =
     });
 typedef $$ProductBarcodesTableUpdateCompanionBuilder =
     ProductBarcodesCompanion Function({
+      Value<String> businessId,
       Value<String> id,
       Value<String> productId,
       Value<String> barcode,
@@ -8725,6 +8787,11 @@ class $$ProductBarcodesTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get businessId => $composableBuilder(
+    column: $table.businessId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnFilters(column),
@@ -8773,6 +8840,11 @@ class $$ProductBarcodesTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get businessId => $composableBuilder(
+    column: $table.businessId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnOrderings(column),
@@ -8821,6 +8893,11 @@ class $$ProductBarcodesTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get businessId => $composableBuilder(
+    column: $table.businessId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
@@ -8884,12 +8961,14 @@ class $$ProductBarcodesTableTableManager
               $$ProductBarcodesTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
+                Value<String> businessId = const Value.absent(),
                 Value<String> id = const Value.absent(),
                 Value<String> productId = const Value.absent(),
                 Value<String> barcode = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProductBarcodesCompanion(
+                businessId: businessId,
                 id: id,
                 productId: productId,
                 barcode: barcode,
@@ -8898,12 +8977,14 @@ class $$ProductBarcodesTableTableManager
               ),
           createCompanionCallback:
               ({
+                Value<String> businessId = const Value.absent(),
                 required String id,
                 required String productId,
                 required String barcode,
                 required int createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => ProductBarcodesCompanion.insert(
+                businessId: businessId,
                 id: id,
                 productId: productId,
                 barcode: barcode,

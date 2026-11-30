@@ -252,19 +252,22 @@ class SaleRepositoryImpl implements SaleRepository {
             ),
           );
 
-      final syncedItems = await (database.select(database.saleItems)
-            ..where((item) => item.saleId.equals(saleId))
-            ..where((item) => item.businessId.equals(businessId)))
-          .get();
-      final syncedPayment = await (database.select(database.payments)
-            ..where((payment) => payment.saleId.equals(saleId))
-            ..where((payment) => payment.businessId.equals(businessId)))
-          .getSingle();
-      final syncedMovements = await (database.select(database.inventoryMovements)
-            ..where((movement) => movement.referenceId.equals(saleId))
-            ..where((movement) => movement.referenceType.equals('sale'))
-            ..where((movement) => movement.businessId.equals(businessId)))
-          .get();
+      final syncedItems =
+          await (database.select(database.saleItems)
+                ..where((item) => item.saleId.equals(saleId))
+                ..where((item) => item.businessId.equals(businessId)))
+              .get();
+      final syncedPayment =
+          await (database.select(database.payments)
+                ..where((payment) => payment.saleId.equals(saleId))
+                ..where((payment) => payment.businessId.equals(businessId)))
+              .getSingle();
+      final syncedMovements =
+          await (database.select(database.inventoryMovements)
+                ..where((movement) => movement.referenceId.equals(saleId))
+                ..where((movement) => movement.referenceType.equals('sale'))
+                ..where((movement) => movement.businessId.equals(businessId)))
+              .get();
       await SyncOutboxRepository(database).enqueue(
         entityType: 'sale',
         entityId: saleId,

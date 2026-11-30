@@ -12,6 +12,8 @@ Route::middleware(['auth:sanctum'])->group(function (): void {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/sync/changes', [SyncController::class, 'changes'])
         ->middleware('ability:sync:read');
+    Route::get('/sync/inventory-reconciliation', [SyncController::class, 'inventoryReconciliation'])
+        ->middleware('ability:sync:read');
     Route::post('/sync/batch', [SyncController::class, 'batch'])
         ->middleware('ability:sync:write');
 });

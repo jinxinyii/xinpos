@@ -58,35 +58,12 @@ class InventoryManagementService {
       throw ArgumentError('Counted stock cannot be negative.');
     }
 
-    final product = await productRepository.getProductById(productId);
-
-    if (product == null || !product.isActive) {
-      throw StateError('Active product could not be found.');
-    }
-
-    if (!product.trackInventory) {
-      throw StateError('Inventory tracking is disabled for this product.');
-    }
-
-    final currentStock = await inventoryRepository.getStockQuantity(productId);
-    final difference = countedQuantity - currentStock;
-
-    if (difference == 0) {
-      throw StateError('The counted stock matches the current stock.');
-    }
-
-    await inventoryRepository.recordMovement(
-      InventoryMovement(
-        id: uuid.v4(),
-        productId: product.id,
-        productNameSnapshot: product.name,
-        movementType: 'stock_adjustment',
-        quantityDelta: difference,
-        referenceType: 'manual_adjustment',
-        referenceId: null,
-        note: _normalizeNote(note),
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-      ),
+    await inventoryRepository.recordStockAdjustment(
+      productId: productId,
+      countedQuantity: countedQuantity,
+      movementId: uuid.v4(),
+      note: _normalizeNote(note),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
     );
   }
 

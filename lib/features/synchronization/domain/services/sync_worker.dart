@@ -53,6 +53,7 @@ class SyncWorker {
     var sent = 0;
     var failed = 0;
     var received = 0;
+    var pullingChanges = false;
     try {
       final mappings = await settings.businessMappings();
       for (final change in pending) {
@@ -97,8 +98,14 @@ class SyncWorker {
         }
       }
 
+      pullingChanges = true;
       for (final mapping in mappings.entries) {
         received += await _pullBusinessChanges(
+          configuration,
+          localBusinessId: mapping.key,
+          remoteBusinessId: mapping.value,
+        );
+        await _refreshInventoryReconciliation(
           configuration,
           localBusinessId: mapping.key,
           remoteBusinessId: mapping.value,
@@ -120,7 +127,8 @@ class SyncWorker {
         failed:
             failed +
             unmappedChanges.length +
-            (mappedChanges.length - sent - failed),
+            (mappedChanges.length - sent - failed) +
+            (pullingChanges ? 1 : 0),
         isConfigured: true,
         errorMessage: error.toString(),
       );
@@ -167,18 +175,65 @@ class SyncWorker {
     return received;
   }
 
+  Future<void> _refreshInventoryReconciliation(
+    SyncSettings configuration, {
+    required String localBusinessId,
+    required String remoteBusinessId,
+  }) async {
+    final response = await apiClient.fetchInventoryReconciliation(
+      apiBaseUrl: configuration.apiBaseUrl,
+      accessToken: configuration.accessToken,
+      businessId: remoteBusinessId,
+    );
+    final keyPrefix = 'inventory_reconciliation:$localBusinessId:';
+
+    await database.transaction(() async {
+      await (database.delete(
+        database.syncState,
+      )..where((row) => row.key.like('$keyPrefix%'))).go();
+
+      for (final item in response.items) {
+        final key = '$keyPrefix${item.productId}';
+        await database
+            .into(database.syncState)
+            .insert(
+              SyncStateCompanion.insert(
+                key: key,
+                value: jsonEncode({
+                  'remoteBusinessId': remoteBusinessId,
+                  'productId': item.productId,
+                  'onHandQuantity': item.onHandQuantity,
+                  'deficitQuantity': item.deficitQuantity,
+                  'status': item.status,
+                  'asOf': response.asOf,
+                }),
+              ),
+            );
+      }
+    });
+  }
+
   Future<void> _applyRemoteChange(
     String businessId,
     RemoteSyncChange change,
   ) async {
+    if (change.operation != 'create' && change.operation != 'upsert') {
+      throw SyncApiException(
+        'Unsupported server sync operation: ${change.operation}.',
+      );
+    }
     final payload = change.payload;
     switch (change.entityType) {
       case 'category':
-        final existing =
-            await (database.select(database.categories)
-                  ..where((row) => row.id.equals(change.entityId))
-                  ..where((row) => row.businessId.equals(businessId)))
-                .getSingleOrNull();
+        final existingById = await (database.select(
+          database.categories,
+        )..where((row) => row.id.equals(change.entityId))).getSingleOrNull();
+        if (existingById != null && existingById.businessId != businessId) {
+          throw const SyncApiException(
+            'Server category ID conflicts with a category in another business.',
+          );
+        }
+        final existing = existingById;
         final updatedAt = _requiredInt(payload, 'updatedAt');
         if (existing != null && existing.updatedAt > updatedAt) return;
         await database
@@ -189,7 +244,9 @@ class SyncWorker {
                 id: change.entityId,
                 name: _requiredString(payload, 'name', existing?.name),
                 description: Value(
-                  payload['description'] as String? ?? existing?.description,
+                  payload.containsKey('description')
+                      ? payload['description'] as String?
+                      : existing?.description,
                 ),
                 isActive: Value(
                   payload['isActive'] as bool? ?? existing?.isActive ?? true,
@@ -204,26 +261,47 @@ class SyncWorker {
             );
         return;
       case 'product':
-        final existing =
-            await (database.select(database.products)
-                  ..where((row) => row.id.equals(change.entityId))
-                  ..where((row) => row.businessId.equals(businessId)))
-                .getSingleOrNull();
+        final existingById = await (database.select(
+          database.products,
+        )..where((row) => row.id.equals(change.entityId))).getSingleOrNull();
+        if (existingById != null && existingById.businessId != businessId) {
+          throw const SyncApiException(
+            'Server product ID conflicts with a product in another business.',
+          );
+        }
+        final existing = existingById;
         final updatedAt = _requiredInt(payload, 'updatedAt');
         if (existing != null && existing.updatedAt > updatedAt) return;
+        final categoryId = payload.containsKey('categoryId')
+            ? payload['categoryId'] as String?
+            : existing?.categoryId;
+        if (categoryId != null) {
+          final category = await (database.select(
+            database.categories,
+          )..where((row) => row.id.equals(categoryId))).getSingleOrNull();
+          if (category == null || category.businessId != businessId) {
+            throw const SyncApiException(
+              'Server product references a category outside this business.',
+            );
+          }
+        }
         await database
             .into(database.products)
             .insertOnConflictUpdate(
               ProductsCompanion.insert(
                 businessId: Value(businessId),
                 id: change.entityId,
-                categoryId: Value(
-                  payload['categoryId'] as String? ?? existing?.categoryId,
-                ),
+                categoryId: Value(categoryId),
                 name: _requiredString(payload, 'name', existing?.name),
-                sku: Value(payload['sku'] as String? ?? existing?.sku),
+                sku: Value(
+                  payload.containsKey('sku')
+                      ? payload['sku'] as String?
+                      : existing?.sku,
+                ),
                 description: Value(
-                  payload['description'] as String? ?? existing?.description,
+                  payload.containsKey('description')
+                      ? payload['description'] as String?
+                      : existing?.description,
                 ),
                 costPriceCentavos: _requiredInt(
                   payload,
@@ -258,26 +336,11 @@ class SyncWorker {
             );
         return;
       case 'inventory_movement':
-        await database
-            .into(database.inventoryMovements)
-            .insert(
-              InventoryMovementsCompanion.insert(
-                businessId: Value(businessId),
-                id: change.entityId,
-                productId: Value(_requiredString(payload, 'productId')),
-                productNameSnapshot: _requiredString(
-                  payload,
-                  'productNameSnapshot',
-                ),
-                movementType: _requiredString(payload, 'movementType'),
-                quantityDelta: _requiredInt(payload, 'quantityDelta'),
-                referenceType: Value(payload['referenceType'] as String?),
-                referenceId: Value(payload['referenceId'] as String?),
-                note: Value(payload['note'] as String?),
-                createdAt: _requiredInt(payload, 'createdAt'),
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
+        await _applyRemoteInventoryMovement(
+          businessId,
+          change.entityId,
+          payload,
+        );
         return;
       case 'sale':
         await _applyRemoteSale(businessId, change.entityId, payload);
@@ -287,6 +350,88 @@ class SyncWorker {
           'Unsupported server entity: ${change.entityType}.',
         );
     }
+  }
+
+  Future<void> _applyRemoteInventoryMovement(
+    String businessId,
+    String movementId,
+    Map<String, dynamic> payload, {
+    String? expectedSaleId,
+  }) async {
+    final productId = _requiredString(payload, 'productId');
+    final product = await (database.select(
+      database.products,
+    )..where((row) => row.id.equals(productId))).getSingleOrNull();
+    if (product == null || product.businessId != businessId) {
+      throw const SyncApiException(
+        'Inventory movement references a product outside this business.',
+      );
+    }
+
+    final movementType = _requiredString(payload, 'movementType');
+    final quantityDelta = _requiredInt(payload, 'quantityDelta');
+    final validDirection = switch (movementType) {
+      'opening_stock' || 'stock_in' => quantityDelta > 0,
+      'stock_out' || 'sale' => quantityDelta < 0,
+      'stock_adjustment' => quantityDelta != 0,
+      _ => false,
+    };
+    if (!validDirection) {
+      throw const SyncApiException(
+        'Server inventory movement has an invalid type or quantity direction.',
+      );
+    }
+
+    final referenceType = payload['referenceType'] as String?;
+    final referenceId = payload['referenceId'] as String?;
+    if (expectedSaleId != null &&
+        (movementType != 'sale' ||
+            referenceType != 'sale' ||
+            referenceId != expectedSaleId)) {
+      throw const SyncApiException(
+        'Sale inventory movement does not match its sale reference.',
+      );
+    }
+
+    final productNameSnapshot = _requiredString(payload, 'productNameSnapshot');
+    final createdAt = _requiredInt(payload, 'createdAt');
+    final existing = await (database.select(
+      database.inventoryMovements,
+    )..where((row) => row.id.equals(movementId))).getSingleOrNull();
+
+    if (existing != null) {
+      final isSameMovement =
+          existing.businessId == businessId &&
+          existing.productId == productId &&
+          existing.productNameSnapshot == productNameSnapshot &&
+          existing.movementType == movementType &&
+          existing.quantityDelta == quantityDelta &&
+          existing.referenceType == referenceType &&
+          existing.referenceId == referenceId &&
+          existing.note == (payload['note'] as String?) &&
+          existing.createdAt == createdAt;
+      if (isSameMovement) return;
+      throw const SyncApiException(
+        'Inventory movement ID conflicts with an existing history record.',
+      );
+    }
+
+    await database
+        .into(database.inventoryMovements)
+        .insert(
+          InventoryMovementsCompanion.insert(
+            businessId: Value(businessId),
+            id: movementId,
+            productId: Value(productId),
+            productNameSnapshot: productNameSnapshot,
+            movementType: movementType,
+            quantityDelta: quantityDelta,
+            referenceType: Value(referenceType),
+            referenceId: Value(referenceId),
+            note: Value(payload['note'] as String?),
+            createdAt: createdAt,
+          ),
+        );
   }
 
   String _requiredString(
@@ -310,11 +455,15 @@ class SyncWorker {
     String saleId,
     Map<String, dynamic> payload,
   ) async {
-    final existing =
-        await (database.select(database.sales)
-              ..where((row) => row.id.equals(saleId))
-              ..where((row) => row.businessId.equals(businessId)))
-            .getSingleOrNull();
+    final existingById = await (database.select(
+      database.sales,
+    )..where((row) => row.id.equals(saleId))).getSingleOrNull();
+    if (existingById != null && existingById.businessId != businessId) {
+      throw const SyncApiException(
+        'Server sale ID conflicts with a sale in another business.',
+      );
+    }
+    final existing = existingById;
     final updatedAt = _requiredInt(payload, 'updatedAt');
     if (existing != null && existing.updatedAt > updatedAt) return;
 
@@ -346,14 +495,36 @@ class SyncWorker {
       if (value is! Map<String, dynamic>) {
         throw const SyncApiException('Server sale item is invalid.');
       }
+      final itemId = _requiredString(value, 'id');
+      final productId = value['productId'] as String?;
+      if (productId != null) {
+        final product = await (database.select(
+          database.products,
+        )..where((row) => row.id.equals(productId))).getSingleOrNull();
+        if (product == null || product.businessId != businessId) {
+          throw const SyncApiException(
+            'Server sale item references a product outside this business.',
+          );
+        }
+      }
+      final existingItem = await (database.select(
+        database.saleItems,
+      )..where((row) => row.id.equals(itemId))).getSingleOrNull();
+      if (existingItem != null &&
+          (existingItem.businessId != businessId ||
+              existingItem.saleId != saleId)) {
+        throw const SyncApiException(
+          'Server sale item ID conflicts with another sale.',
+        );
+      }
       await database
           .into(database.saleItems)
           .insert(
             SaleItemsCompanion.insert(
               businessId: Value(businessId),
-              id: _requiredString(value, 'id'),
+              id: itemId,
               saleId: saleId,
-              productId: Value(value['productId'] as String?),
+              productId: Value(productId),
               productName: _requiredString(value, 'productName'),
               sku: Value(value['sku'] as String?),
               quantity: _requiredInt(value, 'quantity'),
@@ -364,12 +535,23 @@ class SyncWorker {
             mode: InsertMode.insertOrIgnore,
           );
     }
+    final paymentId = _requiredString(payment, 'id');
+    final existingPayment = await (database.select(
+      database.payments,
+    )..where((row) => row.id.equals(paymentId))).getSingleOrNull();
+    if (existingPayment != null &&
+        (existingPayment.businessId != businessId ||
+            existingPayment.saleId != saleId)) {
+      throw const SyncApiException(
+        'Server payment ID conflicts with another sale.',
+      );
+    }
     await database
         .into(database.payments)
         .insert(
           PaymentsCompanion.insert(
             businessId: Value(businessId),
-            id: _requiredString(payment, 'id'),
+            id: paymentId,
             saleId: saleId,
             method: _requiredString(payment, 'method'),
             amountCentavos: _requiredInt(payment, 'amountCentavos'),
@@ -393,26 +575,12 @@ class SyncWorker {
           'Server sale inventory movement is invalid.',
         );
       }
-      await database
-          .into(database.inventoryMovements)
-          .insert(
-            InventoryMovementsCompanion.insert(
-              businessId: Value(businessId),
-              id: _requiredString(value, 'id'),
-              productId: Value(_requiredString(value, 'productId')),
-              productNameSnapshot: _requiredString(
-                value,
-                'productNameSnapshot',
-              ),
-              movementType: _requiredString(value, 'movementType'),
-              quantityDelta: _requiredInt(value, 'quantityDelta'),
-              referenceType: Value(value['referenceType'] as String?),
-              referenceId: Value(value['referenceId'] as String?),
-              note: Value(value['note'] as String?),
-              createdAt: _requiredInt(value, 'createdAt'),
-            ),
-            mode: InsertMode.insertOrIgnore,
-          );
+      await _applyRemoteInventoryMovement(
+        businessId,
+        _requiredString(value, 'id'),
+        value,
+        expectedSaleId: saleId,
+      );
     }
   }
 }

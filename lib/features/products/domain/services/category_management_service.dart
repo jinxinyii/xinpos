@@ -1,17 +1,17 @@
 import 'package:uuid/uuid.dart';
 
-import '../../../../core/database/app_database.dart';
 import '../entities/category.dart' as domain;
 import '../repositories/category_repository.dart';
+import '../repositories/product_repository.dart';
 
 class CategoryManagementService {
-  final AppDatabase database;
   final CategoryRepository repository;
+  final ProductRepository productRepository;
   final Uuid uuid;
 
   CategoryManagementService({
-    required this.database,
     required this.repository,
+    required this.productRepository,
     Uuid? uuid,
   }) : uuid = uuid ?? const Uuid();
 
@@ -50,7 +50,7 @@ class CategoryManagementService {
     final existing = id == null ? null : await repository.getCategoryById(id);
 
     if (id != null && existing == null) {
-      throw StateError('Category not found.');
+      throw StateError('Category not found in the active business.');
     }
 
     if (existing != null && !existing.isActive) {
@@ -76,14 +76,15 @@ class CategoryManagementService {
     final category = await repository.getCategoryById(id);
 
     if (category == null || !category.isActive) {
-      throw StateError('Active category not found.');
+      throw StateError('Active category not found in the active business.');
     }
 
-    final productsUsingCategory = await (database.select(
-      database.products,
-    )..where((product) => product.categoryId.equals(id))).get();
+    final products = await productRepository.getProducts(
+      categoryId: id,
+      activeOnly: false,
+    );
 
-    if (productsUsingCategory.isNotEmpty) {
+    if (products.isNotEmpty) {
       throw StateError(
         'This category is assigned to existing products. '
         'Reassign those products before archiving it.',

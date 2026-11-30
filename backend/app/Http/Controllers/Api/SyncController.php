@@ -10,6 +10,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Query\JoinClause;
 
 class SyncController extends Controller
 {
@@ -45,6 +46,49 @@ class SyncController extends Controller
         ]);
     }
 
+
+    public function inventoryReconciliation(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'business_id' => ['required', 'uuid'],
+        ]);
+        $business = Business::query()
+            ->where('id', $data['business_id'])
+            ->where('owner_id', $request->user()->id)
+            ->firstOrFail();
+
+        $items = DB::table('products')
+            ->leftJoin('inventory_movements', function (JoinClause $join) use ($business): void {
+                $join->on('inventory_movements.product_id', '=', 'products.id')
+                    ->where('inventory_movements.business_id', '=', $business->id);
+            })
+            ->where('products.business_id', $business->id)
+            ->where('products.track_inventory', true)
+            ->select([
+                'products.id as product_id',
+                DB::raw('COALESCE(SUM(inventory_movements.quantity_delta), 0) as on_hand_quantity'),
+            ])
+            ->groupBy('products.id')
+            ->orderBy('products.id')
+            ->get()
+            ->map(function (object $item): array {
+                $onHandQuantity = (int) $item->on_hand_quantity;
+                $deficitQuantity = max(0, -$onHandQuantity);
+
+                return [
+                    'productId' => $item->product_id,
+                    'onHandQuantity' => $onHandQuantity,
+                    'deficitQuantity' => $deficitQuantity,
+                    'status' => $deficitQuantity > 0 ? 'negative_stock' : 'clear',
+                ];
+            });
+
+        return response()->json([
+            'items' => $items,
+            'asOf' => (int) now()->valueOf(),
+        ]);
+    }
+
     public function batch(Request $request, SyncChangeApplier $applier): JsonResponse
     {
         $data = $request->validate([
@@ -52,7 +96,7 @@ class SyncController extends Controller
             'changes.*.id' => ['required', 'uuid'],
             'changes.*.entityType' => ['required', 'string', 'max:80'],
             'changes.*.entityId' => ['required', 'string', 'max:120'],
-            'changes.*.operation' => ['required', 'in:create,upsert,delete'],
+            'changes.*.operation' => ['required', 'in:create,upsert'],
             'changes.*.payload' => ['required', 'array'],
             'changes.*.createdAt' => ['nullable', 'integer'],
         ]);
@@ -82,6 +126,9 @@ class SyncController extends Controller
                             : null,
                     ],
                 );
+                if ($syncChange->business_id !== $business->id) {
+                    abort(409, 'The sync change ID is already associated with another business.');
+                }
                 if ($syncChange->wasRecentlyCreated) {
                     $applier->apply($business, $change);
                 }

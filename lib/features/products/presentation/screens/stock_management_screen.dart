@@ -89,6 +89,9 @@ class StockManagementScreen extends ConsumerWidget {
     final productState = ref.watch(productDetailsProvider(productId));
     final stockState = ref.watch(stockQuantityProvider(productId));
     final movementsState = ref.watch(inventoryMovementsProvider(productId));
+    final reconciliationState = ref.watch(
+      inventoryReconciliationProvider(productId),
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('Stock Management')),
@@ -177,6 +180,43 @@ class StockManagementScreen extends ConsumerWidget {
                       ],
                     ),
                   ),
+                ),
+                reconciliationState.when(
+                  loading: () => const SizedBox.shrink(),
+                  error: (error, stackTrace) => const SizedBox.shrink(),
+                  data: (reconciliation) {
+                    if (reconciliation == null ||
+                        reconciliation.deficitQuantity <= 0) {
+                      return const SizedBox.shrink();
+                    }
+
+                    return Card(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.sync_problem,
+                          color: Theme.of(context).colorScheme.onErrorContainer,
+                        ),
+                        title: Text(
+                          'Shared stock discrepancy',
+                          style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onErrorContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Latest server sync reports a shared stock deficit of ${reconciliation.deficitQuantity} units. Server stock: ${reconciliation.onHandQuantity}. Review the movement history and reconcile the physical count.',
+                          style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 16),
                 Text(

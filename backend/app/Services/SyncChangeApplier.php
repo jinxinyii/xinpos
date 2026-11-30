@@ -12,6 +12,9 @@ class SyncChangeApplier
     /** @param array<string, mixed> $change */
     public function apply(Business $business, array $change): void
     {
+        if (! in_array($change['operation'] ?? null, ['create', 'upsert'], true)) {
+            throw ValidationException::withMessages(['changes' => ['Unsupported sync operation.']]);
+        }
         $payload = $change['payload'];
 
         match ($change['entityType']) {
@@ -36,8 +39,10 @@ class SyncChangeApplier
         DB::table('categories')->updateOrInsert(
             ['id' => $id, 'business_id' => $business->id],
             [
-                'name' => $payload['name'] ?? $existing->name,
-                'description' => $payload['description'] ?? ($existing->description ?? null),
+                'name' => $payload['name'] ?? ($existing->name ?? null),
+                'description' => array_key_exists('description', $payload)
+                    ? $payload['description']
+                    : ($existing->description ?? null),
                 'is_active' => $payload['isActive'] ?? ($existing->is_active ?? true),
                 'updated_at' => now(),
                 'created_at' => now(),
@@ -49,17 +54,34 @@ class SyncChangeApplier
     private function applyProduct(Business $business, string $id, array $payload): void
     {
         $existing = DB::table('products')->where('id', $id)->where('business_id', $business->id)->first();
-        if ($existing === null && ! isset($payload['name'], $payload['costPriceCentavos'], $payload['sellingPriceCentavos'])) {
+        if ($existing === null && (! isset($payload['name'], $payload['costPriceCentavos'], $payload['sellingPriceCentavos']))) {
             throw ValidationException::withMessages(['changes' => ['New products require complete data.']]);
+        }
+
+        $categoryId = array_key_exists('categoryId', $payload)
+            ? $payload['categoryId']
+            : ($existing->category_id ?? null);
+        if ($categoryId !== null) {
+            $category = DB::table('categories')
+                ->where('id', $categoryId)
+                ->where('business_id', $business->id)
+                ->first();
+            if ($category === null) {
+                throw ValidationException::withMessages(['changes' => ['Product category was not found in this business.']]);
+            }
         }
 
         DB::table('products')->updateOrInsert(
             ['id' => $id, 'business_id' => $business->id],
             [
-                'category_id' => $payload['categoryId'] ?? ($existing->category_id ?? null),
-                'name' => $payload['name'] ?? $existing->name,
-                'sku' => $payload['sku'] ?? ($existing->sku ?? null),
-                'description' => $payload['description'] ?? ($existing->description ?? null),
+                'category_id' => $categoryId,
+                'name' => $payload['name'] ?? ($existing->name ?? null),
+                'sku' => array_key_exists('sku', $payload)
+                    ? $payload['sku']
+                    : ($existing->sku ?? null),
+                'description' => array_key_exists('description', $payload)
+                    ? $payload['description']
+                    : ($existing->description ?? null),
                 'cost_price_centavos' => $payload['costPriceCentavos'] ?? $existing->cost_price_centavos,
                 'selling_price_centavos' => $payload['sellingPriceCentavos'] ?? $existing->selling_price_centavos,
                 'reorder_level' => $payload['reorderLevel'] ?? ($existing->reorder_level ?? 0),
@@ -74,8 +96,17 @@ class SyncChangeApplier
     /** @param array<string, mixed> $payload */
     private function applyInventoryMovement(Business $business, string $id, array $payload): void
     {
-        if (! isset($payload['productId'], $payload['movementType'], $payload['quantityDelta'])) {
-            throw ValidationException::withMessages(['changes' => ['Inventory movements require complete data.']]);
+        if (! isset($payload['productId'], $payload['movementType'], $payload['quantityDelta']) || ! is_int($payload['quantityDelta']) || $payload['quantityDelta'] === 0) {
+            throw ValidationException::withMessages(['changes' => ['Inventory movements require a product, movement type, and non-zero integer quantity.']]);
+        }
+        $validDirection = match ($payload['movementType']) {
+            'opening_stock', 'stock_in' => $payload['quantityDelta'] > 0,
+            'stock_out', 'sale' => $payload['quantityDelta'] < 0,
+            'stock_adjustment' => true,
+            default => false,
+        };
+        if (! $validDirection) {
+            throw ValidationException::withMessages(['changes' => ['Inventory movement type and quantity direction are invalid.']]);
         }
         $product = DB::table('products')
             ->where('id', $payload['productId'])
@@ -85,21 +116,39 @@ class SyncChangeApplier
             throw ValidationException::withMessages(['changes' => ['Inventory movement product was not found.']]);
         }
 
-        DB::table('inventory_movements')->updateOrInsert(
-            ['id' => $id, 'business_id' => $business->id],
-            [
-                'product_id' => $payload['productId'],
-                'product_name_snapshot' => $payload['productNameSnapshot'] ?? $product->name,
-                'movement_type' => $payload['movementType'],
-                'quantity_delta' => $payload['quantityDelta'],
-                'reference_type' => $payload['referenceType'] ?? null,
-                'reference_id' => $payload['referenceId'] ?? null,
-                'note' => $payload['note'] ?? null,
-                'occurred_at' => Carbon::createFromTimestampMs($payload['createdAt'] ?? now()->valueOf()),
-                'updated_at' => now(),
-                'created_at' => now(),
-            ],
-        );
+        $movement = [
+            'product_id' => $payload['productId'],
+            'product_name_snapshot' => $payload['productNameSnapshot'] ?? $product->name,
+            'movement_type' => $payload['movementType'],
+            'quantity_delta' => $payload['quantityDelta'],
+            'reference_type' => $payload['referenceType'] ?? null,
+            'reference_id' => $payload['referenceId'] ?? null,
+            'note' => $payload['note'] ?? null,
+            'occurred_at' => Carbon::createFromTimestampMs($payload['createdAt'] ?? now()->valueOf()),
+        ];
+        $existing = DB::table('inventory_movements')->where('id', $id)->first();
+        if ($existing !== null) {
+            $sameMovement = $existing->business_id === $business->id
+                && $existing->product_id === $movement['product_id']
+                && $existing->product_name_snapshot === $movement['product_name_snapshot']
+                && $existing->movement_type === $movement['movement_type']
+                && (int) $existing->quantity_delta === $movement['quantity_delta']
+                && $existing->reference_type === $movement['reference_type']
+                && $existing->reference_id === $movement['reference_id']
+                && $existing->note === $movement['note']
+                && Carbon::parse($existing->occurred_at)->equalTo($movement['occurred_at']);
+            if ($sameMovement) {
+                return;
+            }
+            throw ValidationException::withMessages(['changes' => ['Inventory movement ID conflicts with an existing history record.']]);
+        }
+        DB::table('inventory_movements')->insert([
+            'id' => $id,
+            'business_id' => $business->id,
+            ...$movement,
+            'updated_at' => now(),
+            'created_at' => now(),
+        ]);
     }
 
     /** @param array<string, mixed> $payload */
@@ -109,6 +158,10 @@ class SyncChangeApplier
             throw ValidationException::withMessages(['changes' => ['Sales require a receipt, totals, items, and payment.']]);
         }
 
+        $existingSale = DB::table('sales')->where('id', $id)->first();
+        if ($existingSale !== null && $existingSale->business_id !== $business->id) {
+            throw ValidationException::withMessages(['changes' => ['Sale ID belongs to another business.']]);
+        }
         DB::table('sales')->updateOrInsert(
             ['id' => $id, 'business_id' => $business->id],
             [
@@ -125,6 +178,23 @@ class SyncChangeApplier
         foreach ($payload['items'] as $item) {
             if (! is_array($item) || ! isset($item['id'], $item['productName'], $item['quantity'], $item['unitPriceCentavos'], $item['unitCostCentavos'], $item['lineTotalCentavos'])) {
                 throw ValidationException::withMessages(['changes' => ['A sale item is incomplete.']]);
+            }
+            if (isset($item['productId'])) {
+                $product = DB::table('products')
+                    ->where('id', $item['productId'])
+                    ->where('business_id', $business->id)
+                    ->first();
+                if ($product === null) {
+                    throw ValidationException::withMessages(['changes' => ['A sale item references a product outside this business.']]);
+                }
+            }
+            $existingItem = DB::table('sale_items')
+                ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
+                ->where('sale_items.id', $item['id'])
+                ->select('sale_items.sale_id', 'sales.business_id')
+                ->first();
+            if ($existingItem !== null && ($existingItem->sale_id !== $id || $existingItem->business_id !== $business->id)) {
+                throw ValidationException::withMessages(['changes' => ['Sale item ID belongs to another sale or business.']]);
             }
             DB::table('sale_items')->updateOrInsert(
                 ['id' => $item['id']],
@@ -146,6 +216,14 @@ class SyncChangeApplier
         if (! is_array($payment) || ! isset($payment['id'], $payment['method'], $payment['amountCentavos'], $payment['paidAt'])) {
             throw ValidationException::withMessages(['changes' => ['A sale payment is incomplete.']]);
         }
+        $existingPayment = DB::table('payments')
+            ->join('sales', 'sales.id', '=', 'payments.sale_id')
+            ->where('payments.id', $payment['id'])
+            ->select('payments.sale_id', 'sales.business_id')
+            ->first();
+        if ($existingPayment !== null && ($existingPayment->sale_id !== $id || $existingPayment->business_id !== $business->id)) {
+            throw ValidationException::withMessages(['changes' => ['Payment ID belongs to another sale or business.']]);
+        }
         DB::table('payments')->updateOrInsert(
             ['id' => $payment['id']],
             [
@@ -162,6 +240,13 @@ class SyncChangeApplier
         foreach ($payload['inventoryMovements'] ?? [] as $movement) {
             if (! is_array($movement) || ! isset($movement['id'], $movement['productId'], $movement['movementType'], $movement['quantityDelta'], $movement['createdAt'])) {
                 throw ValidationException::withMessages(['changes' => ['A sale inventory movement is incomplete.']]);
+            }
+            if ($movement['movementType'] !== 'sale'
+                || ($movement['referenceType'] ?? null) !== 'sale'
+                || ($movement['referenceId'] ?? null) !== $id
+                || ! is_int($movement['quantityDelta'])
+                || $movement['quantityDelta'] >= 0) {
+                throw ValidationException::withMessages(['changes' => ['A sale inventory movement must reference its sale and reduce stock.']]);
             }
             $this->applyInventoryMovement($business, $movement['id'], $movement);
         }

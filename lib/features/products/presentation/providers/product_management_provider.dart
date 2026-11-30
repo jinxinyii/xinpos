@@ -1,12 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../shared/providers/database_provider.dart';
 import '../../domain/services/product_management_service.dart';
+import 'product_providers.dart';
 
 final productManagementServiceProvider = Provider<ProductManagementService>((
   ref,
 ) {
-  final database = ref.watch(databaseProvider);
-
-  return ProductManagementService(database: database);
+  return ProductManagementService(
+    productRepository: ref.watch(productRepositoryProvider),
+    categoryRepository: ref.watch(categoryRepositoryProvider),
+    inventoryRepository: ref.watch(inventoryRepositoryProvider),
+  );
 });

@@ -36,7 +36,10 @@ class SyncOutboxRepository {
   Future<List<SyncOutboxData>> pending({int limit = 100}) {
     return (database.select(database.syncOutbox)
           ..where((row) => row.status.equals('pending'))
-          ..orderBy([(row) => OrderingTerm.asc(row.createdAt)])
+          ..orderBy([
+            (row) => OrderingTerm.asc(row.createdAt),
+            (row) => OrderingTerm.asc(row.id),
+          ])
           ..limit(limit))
         .get();
   }

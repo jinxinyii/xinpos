@@ -74,6 +74,65 @@ class SyncApiClient {
     );
   }
 
+  Future<InventoryReconciliationResponse> fetchInventoryReconciliation({
+    required Uri apiBaseUrl,
+    required String accessToken,
+    required String businessId,
+  }) async {
+    final endpoint = apiBaseUrl.replace(
+      path:
+          '${apiBaseUrl.path.replaceFirst(RegExp(r'/+$'), '')}/sync/inventory-reconciliation',
+      queryParameters: {'business_id': businessId},
+    );
+    final request = await _httpClient.getUrl(endpoint);
+    request.headers
+      ..set(HttpHeaders.authorizationHeader, 'Bearer $accessToken')
+      ..set(HttpHeaders.acceptHeader, 'application/json');
+
+    final response = await request.close();
+    final body = await utf8.decoder.bind(response).join();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw SyncApiException(
+        'Inventory reconciliation request failed (${response.statusCode}): $body',
+      );
+    }
+
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['items'] is! List ||
+        decoded['asOf'] is! int) {
+      throw const SyncApiException(
+        'Inventory reconciliation response was invalid.',
+      );
+    }
+
+    final items = <InventoryReconciliationItem>[];
+    for (final value in decoded['items'] as List) {
+      if (value is! Map<String, dynamic> ||
+          value['productId'] is! String ||
+          value['onHandQuantity'] is! int ||
+          value['deficitQuantity'] is! int ||
+          value['status'] is! String) {
+        throw const SyncApiException(
+          'An inventory reconciliation item was invalid.',
+        );
+      }
+      items.add(
+        InventoryReconciliationItem(
+          productId: value['productId'] as String,
+          onHandQuantity: value['onHandQuantity'] as int,
+          deficitQuantity: value['deficitQuantity'] as int,
+          status: value['status'] as String,
+        ),
+      );
+    }
+
+    return InventoryReconciliationResponse(
+      items: items,
+      asOf: decoded['asOf'] as int,
+    );
+  }
+
   Future<Set<String>> submitBatch({
     required Uri apiBaseUrl,
     required String accessToken,
@@ -146,4 +205,28 @@ class RemoteSyncChange {
   final String entityId;
   final String operation;
   final Map<String, dynamic> payload;
+}
+
+class InventoryReconciliationResponse {
+  const InventoryReconciliationResponse({
+    required this.items,
+    required this.asOf,
+  });
+
+  final List<InventoryReconciliationItem> items;
+  final int asOf;
+}
+
+class InventoryReconciliationItem {
+  const InventoryReconciliationItem({
+    required this.productId,
+    required this.onHandQuantity,
+    required this.deficitQuantity,
+    required this.status,
+  });
+
+  final String productId;
+  final int onHandQuantity;
+  final int deficitQuantity;
+  final String status;
 }

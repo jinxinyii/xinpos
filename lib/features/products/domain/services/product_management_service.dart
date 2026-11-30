@@ -1,11 +1,18 @@
-import 'package:drift/drift.dart';
-
-import '../../../../core/database/app_database.dart';
+import '../entities/product.dart' as domain;
+import '../repositories/category_repository.dart';
+import '../repositories/inventory_repository.dart';
+import '../repositories/product_repository.dart';
 
 class ProductManagementService {
-  final AppDatabase database;
+  final ProductRepository productRepository;
+  final CategoryRepository categoryRepository;
+  final InventoryRepository inventoryRepository;
 
-  ProductManagementService({required this.database});
+  ProductManagementService({
+    required this.productRepository,
+    required this.categoryRepository,
+    required this.inventoryRepository,
+  });
 
   Future<void> updateProduct({
     required String productId,
@@ -35,117 +42,93 @@ class ProductManagementService {
       throw ArgumentError('Reorder level cannot be negative.');
     }
 
-    await database.transaction(() async {
-      final existingProduct = await (database.select(
-        database.products,
-      )..where((table) => table.id.equals(productId))).getSingleOrNull();
+    final existingProduct = await productRepository.getProductById(productId);
 
-      if (existingProduct == null) {
-        throw StateError('Product could not be found.');
-      }
+    if (existingProduct == null) {
+      throw StateError('Product could not be found in the active business.');
+    }
 
-      if (!existingProduct.isActive) {
-        throw StateError('Archived products cannot be edited.');
-      }
+    if (!existingProduct.isActive) {
+      throw StateError('Archived products cannot be edited.');
+    }
 
-      if (normalizedCategoryId != null && normalizedCategoryId.isNotEmpty) {
-        final category =
-            await (database.select(database.categories)..where(
-                  (table) =>
-                      table.id.equals(normalizedCategoryId) &
-                      table.isActive.equals(true),
-                ))
-                .getSingleOrNull();
+    final resolvedCategoryId =
+        normalizedCategoryId == null || normalizedCategoryId.isEmpty
+        ? null
+        : normalizedCategoryId;
 
-        if (category == null) {
-          throw StateError('Selected category does not exist or is archived.');
-        }
-      }
-
-      if (normalizedSku != null && normalizedSku.isNotEmpty) {
-        final duplicateSku =
-            await (database.select(database.products)..where(
-                  (table) =>
-                      table.sku.equals(normalizedSku) &
-                      table.id.isNotValue(productId),
-                ))
-                .getSingleOrNull();
-
-        if (duplicateSku != null) {
-          throw StateError('This SKU is already assigned to another product.');
-        }
-      }
-
-      if (!trackInventory && existingProduct.trackInventory) {
-        final stockExpression = database.inventoryMovements.quantityDelta.sum();
-
-        final stockQuery = database.selectOnly(database.inventoryMovements)
-          ..where(database.inventoryMovements.productId.equals(productId));
-
-        stockQuery.addColumns([stockExpression]);
-
-        final stockResult = await stockQuery.getSingle();
-        final currentStock = stockResult.read(stockExpression) ?? 0;
-
-        if (currentStock != 0) {
-          throw StateError(
-            'Inventory tracking cannot be disabled while this product has stock. Adjust its stock to zero first.',
-          );
-        }
-      }
-
-      await (database.update(
-        database.products,
-      )..where((table) => table.id.equals(productId))).write(
-        ProductsCompanion(
-          categoryId: Value(
-            normalizedCategoryId == null || normalizedCategoryId.isEmpty
-                ? null
-                : normalizedCategoryId,
-          ),
-          name: Value(normalizedName),
-          sku: Value(
-            normalizedSku == null || normalizedSku.isEmpty
-                ? null
-                : normalizedSku,
-          ),
-          description: Value(
-            normalizedDescription == null || normalizedDescription.isEmpty
-                ? null
-                : normalizedDescription,
-          ),
-          costPriceCentavos: Value(costPriceCentavos),
-          sellingPriceCentavos: Value(sellingPriceCentavos),
-          reorderLevel: Value(reorderLevel),
-          trackInventory: Value(trackInventory),
-          updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
+    if (resolvedCategoryId != null) {
+      final category = await categoryRepository.getCategoryById(
+        resolvedCategoryId,
       );
-    });
+
+      if (category == null || !category.isActive) {
+        throw StateError(
+          'Selected category does not exist in the active business or is archived.',
+        );
+      }
+    }
+
+    final normalizedSkuValue = normalizedSku == null || normalizedSku.isEmpty
+        ? null
+        : normalizedSku;
+
+    if (normalizedSkuValue != null) {
+      final products = await productRepository.getProducts(activeOnly: false);
+      final duplicateSku = products.any(
+        (product) =>
+            product.id != productId && product.sku == normalizedSkuValue,
+      );
+
+      if (duplicateSku) {
+        throw StateError('This SKU is already assigned to another product.');
+      }
+    }
+
+    if (!trackInventory && existingProduct.trackInventory) {
+      final currentStock = await inventoryRepository.getStockQuantity(
+        productId,
+      );
+
+      if (currentStock != 0) {
+        throw StateError(
+          'Inventory tracking cannot be disabled while this product has stock. Adjust its stock to zero first.',
+        );
+      }
+    }
+
+    await productRepository.saveProduct(
+      domain.Product(
+        id: existingProduct.id,
+        categoryId: resolvedCategoryId,
+        name: normalizedName,
+        sku: normalizedSkuValue,
+        description:
+            normalizedDescription == null || normalizedDescription.isEmpty
+            ? null
+            : normalizedDescription,
+        costPriceCentavos: costPriceCentavos,
+        sellingPriceCentavos: sellingPriceCentavos,
+        reorderLevel: reorderLevel,
+        trackInventory: trackInventory,
+        isActive: existingProduct.isActive,
+        createdAt: existingProduct.createdAt,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
   }
 
   Future<void> archiveProduct(String productId) async {
-    await database.transaction(() async {
-      final product = await (database.select(
-        database.products,
-      )..where((table) => table.id.equals(productId))).getSingleOrNull();
+    final product = await productRepository.getProductById(productId);
 
-      if (product == null) {
-        throw StateError('Product could not be found.');
-      }
+    if (product == null) {
+      throw StateError('Product could not be found in the active business.');
+    }
 
-      if (!product.isActive) {
-        throw StateError('This product is already archived.');
-      }
+    if (!product.isActive) {
+      throw StateError('This product is already archived.');
+    }
 
-      await (database.update(
-        database.products,
-      )..where((table) => table.id.equals(productId))).write(
-        ProductsCompanion(
-          isActive: const Value(false),
-          updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-      );
-    });
+    await productRepository.archiveProduct(productId);
   }
 }

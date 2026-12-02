@@ -7,6 +7,7 @@ import '../../../../shared/widgets/app_notification.dart';
 
 import '../../../products/domain/entities/product.dart';
 import '../../../products/presentation/providers/barcode_providers.dart';
+import '../../../products/presentation/providers/category_providers.dart';
 import '../../../products/presentation/providers/products_list_provider.dart';
 import '../../../sales/domain/entities/sale_checkout_item.dart';
 import '../../../sales/domain/entities/sale_checkout_result.dart';
@@ -25,6 +26,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   final Map<String, _CartLine> _cart = {};
 
   String _search = '';
+  String? _selectedCategoryId;
   bool _isScanning = false;
   bool _isCheckingOut = false;
   bool _isPrintingReceipt = false;
@@ -40,7 +42,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   String _formatPrice(int centavos) {
     return NumberFormat.currency(
       locale: 'en_PH',
-      symbol: '₱',
+      symbol: '\u20B1',
       decimalDigits: 2,
     ).format(centavos / 100);
   }
@@ -59,7 +61,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final quantity = _cart[product.id]?.quantity ?? 1;
     AppNotification.show(
       context,
-      message: '$quantity × ${product.name} added to cart.',
+      message: '$quantity \u00D7 ${product.name} added to cart.',
     );
   }
 
@@ -319,7 +321,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   @override
   Widget build(BuildContext context) {
     final products = ref.watch(
-      productsListProvider((search: _search, categoryId: null)),
+      productsListProvider((search: _search, categoryId: _selectedCategoryId)),
     );
 
     return Scaffold(
@@ -408,6 +410,46 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             ),
           ),
         ),
+        ref
+            .watch(categoriesProvider)
+            .when(
+              loading: () => const SizedBox.shrink(),
+              error: (error, stackTrace) => const SizedBox.shrink(),
+              data: (categories) {
+                if (categories.isEmpty) return const SizedBox.shrink();
+
+                return SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: const Text('All'),
+                          selected: _selectedCategoryId == null,
+                          onSelected: (_) {
+                            setState(() => _selectedCategoryId = null);
+                          },
+                        ),
+                      ),
+                      for (final category in categories)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(category.name),
+                            selected: _selectedCategoryId == category.id,
+                            onSelected: (_) {
+                              setState(() => _selectedCategoryId = category.id);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: Row(
@@ -517,6 +559,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final cartLine = _cart[product.id];
+    final hasSku = product.sku != null && product.sku!.isNotEmpty;
 
     return Card(
       margin: EdgeInsets.zero,
@@ -527,12 +570,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.8)),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         child: Row(
           children: [
             Container(
-              width: 42,
-              height: 42,
+              width: 44,
+              height: 44,
               decoration: BoxDecoration(
                 color: colors.secondaryContainer,
                 borderRadius: BorderRadius.circular(12),
@@ -542,7 +585,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                     ? Icons.inventory_2_outlined
                     : Icons.shopping_bag_outlined,
                 color: colors.onSecondaryContainer,
-                size: 21,
+                size: 22,
               ),
             ),
             const SizedBox(width: 12),
@@ -553,30 +596,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 children: [
                   Text(
                     product.name,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
+                      height: 1.2,
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    _formatPrice(product.sellingPriceCentavos),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: colors.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (cartLine != null) ...[
-                    const SizedBox(height: 1),
-                    Text(
-                      '${cartLine.quantity} in cart',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ] else if (product.sku != null && product.sku!.isNotEmpty)
+                  if (hasSku) ...[
+                    const SizedBox(height: 3),
                     Text(
                       'SKU: ${product.sku}',
                       maxLines: 1,
@@ -585,6 +613,42 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                  ],
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        _formatPrice(product.sellingPriceCentavos),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (cartLine != null)
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '${cartLine.quantity} in cart',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colors.onPrimaryContainer,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -595,8 +659,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               label: const Text('Add'),
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: const Size(0, 42),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(0, 48),
+                tapTargetSize: MaterialTapTargetSize.padded,
               ),
             ),
           ],
@@ -681,178 +745,179 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       showDragHandle: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (sheetContext, refreshSheet) {
-            final theme = Theme.of(sheetContext);
-            final colors = theme.colorScheme;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          minChildSize: 0.45,
+          maxChildSize: 0.94,
+          builder: (contentContext, scrollController) {
+            return StatefulBuilder(
+              builder: (contentContext, refreshSheet) {
+                final theme = Theme.of(contentContext);
+                final colors = theme.colorScheme;
 
-            return FractionallySizedBox(
-              heightFactor: 0.82,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  20,
-                  4,
-                  20,
-                  16 + MediaQuery.viewInsetsOf(sheetContext).bottom,
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Current Cart',
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.bold,
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    4,
+                    20,
+                    16 + MediaQuery.viewInsetsOf(contentContext).bottom,
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Current Cart',
+                                  style: theme.textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                '$_cartQuantity item${_cartQuantity == 1 ? '' : 's'}',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
+                                Text(
+                                  '$_cartQuantity item${_cartQuantity == 1 ? '' : 's'}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: _isCheckingOut
-                              ? null
-                              : () {
-                                  _clearCart();
-                                  refreshSheet(() {});
-                                },
-                          icon: const Icon(Icons.delete_outline, size: 18),
-                          label: const Text('Clear'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: _cart.isEmpty
-                          ? Center(
-                              child: Text(
-                                'Your cart is empty',
-                                style: theme.textTheme.bodyLarge,
-                              ),
-                            )
-                          : ListView.separated(
-                              itemCount: _cart.length,
-                              separatorBuilder: (_, index) =>
-                                  const Divider(height: 18),
-                              itemBuilder: (context, index) {
-                                final line = _cart.values.elementAt(index);
-                                return Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            line.product.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.bodyLarge
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                          ),
-                                          Text(
-                                            _formatPrice(
-                                              line
-                                                      .product
-                                                      .sellingPriceCentavos *
-                                                  line.quantity,
-                                            ),
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color:
-                                                      colors.onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    IconButton(
-                                      onPressed: _isCheckingOut
-                                          ? null
-                                          : () {
-                                              _decreaseQuantity(
-                                                line.product.id,
-                                              );
-                                              refreshSheet(() {});
-                                            },
-                                      icon: const Icon(
-                                        Icons.remove_circle_outline,
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 24,
-                                      child: Text(
-                                        '${line.quantity}',
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      onPressed: _isCheckingOut
-                                          ? null
-                                          : () {
-                                              _increaseQuantity(
-                                                line.product.id,
-                                              );
-                                              refreshSheet(() {});
-                                            },
-                                      icon: const Icon(
-                                        Icons.add_circle_outline,
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
+                              ],
                             ),
-                    ),
-                    const Divider(height: 24),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Total',
-                            style: theme.textTheme.titleMedium,
                           ),
-                        ),
-                        Text(
-                          _formatPrice(_cartTotal),
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            color: colors.primary,
-                            fontWeight: FontWeight.bold,
+                          TextButton.icon(
+                            onPressed: _isCheckingOut
+                                ? null
+                                : () {
+                                    _clearCart();
+                                    refreshSheet(() {});
+                                  },
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            label: const Text('Clear'),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _cart.isEmpty || _isCheckingOut
-                            ? null
-                            : () {
-                                Navigator.pop(sheetContext);
-                                _checkout();
-                              },
-                        icon: const Icon(Icons.point_of_sale_rounded),
-                        label: const Text('Proceed to Checkout'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(52),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: ListView.separated(
+                          controller: scrollController,
+                          itemCount: _cart.isEmpty ? 1 : _cart.length,
+                          separatorBuilder: (_, index) =>
+                              const Divider(height: 18),
+                          itemBuilder: (context, index) {
+                            if (_cart.isEmpty) {
+                              return SizedBox(
+                                height: 120,
+                                child: Center(
+                                  child: Text(
+                                    'Your cart is empty',
+                                    style: theme.textTheme.bodyLarge,
+                                  ),
+                                ),
+                              );
+                            }
+
+                            final line = _cart.values.elementAt(index);
+
+                            return Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        line.product.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodyLarge
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                      Text(
+                                        _formatPrice(
+                                          line.product.sellingPriceCentavos *
+                                              line.quantity,
+                                        ),
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: _isCheckingOut
+                                      ? null
+                                      : () {
+                                          _decreaseQuantity(line.product.id);
+                                          refreshSheet(() {});
+                                        },
+                                  icon: const Icon(Icons.remove_circle_outline),
+                                ),
+                                SizedBox(
+                                  width: 24,
+                                  child: Text(
+                                    '${line.quantity}',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: _isCheckingOut
+                                      ? null
+                                      : () {
+                                          _increaseQuantity(line.product.id);
+                                          refreshSheet(() {});
+                                        },
+                                  icon: const Icon(Icons.add_circle_outline),
+                                ),
+                              ],
+                            );
+                          },
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
+                      const Divider(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Total',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          Text(
+                            _formatPrice(_cartTotal),
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: _cart.isEmpty || _isCheckingOut
+                              ? null
+                              : () {
+                                  Navigator.pop(contentContext);
+                                  _checkout();
+                                },
+                          icon: const Icon(Icons.point_of_sale_rounded),
+                          label: const Text('Proceed to Checkout'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             );
           },
         );
@@ -1137,7 +1202,7 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
   String _formatPrice(int centavos) {
     return NumberFormat.currency(
       locale: 'en_PH',
-      symbol: '₱',
+      symbol: '\u20B1',
       decimalDigits: 2,
     ).format(centavos / 100);
   }
@@ -1207,7 +1272,7 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
                   ),
                   decoration: const InputDecoration(
                     labelText: 'Cash Received',
-                    prefixText: '₱ ',
+                    prefixText: '\u20B1 ',
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (_) => setState(() {}),
